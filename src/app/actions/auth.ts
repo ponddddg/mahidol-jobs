@@ -41,8 +41,7 @@ export async function signUp(_prev: ActionState, formData: FormData): Promise<Ac
   // per-address exceptions in public.allowed_emails); see handle_new_user().
   if (password.length < 8) return { error: "รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร" };
 
-  const h = await headers();
-  const origin = process.env.NEXT_PUBLIC_SITE_URL ?? h.get("origin") ?? "http://localhost:3000";
+  const origin = await siteOrigin();
 
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp({
@@ -69,4 +68,47 @@ export async function signOut() {
   const supabase = await createClient();
   await supabase.auth.signOut();
   redirect("/login");
+}
+
+async function siteOrigin() {
+  const h = await headers();
+  return process.env.NEXT_PUBLIC_SITE_URL ?? h.get("origin") ?? "http://localhost:3000";
+}
+
+/** Sends a password-reset link. Always answers the same way so the form
+ *  cannot be used to find out which e-mails have accounts. */
+export async function requestPasswordReset(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: "กรอกอีเมลให้ถูกต้อง" };
+
+  const supabase = await createClient();
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: `${await siteOrigin()}/auth/reset`,
+  });
+  if (error?.code === "over_email_send_rate_limit" || error?.status === 429) {
+    return { error: "ส่งอีเมลบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่" };
+  }
+  return {
+    ok: `ถ้า ${email} มีบัญชีอยู่ในระบบ เราได้ส่งลิงก์ตั้งรหัสผ่านใหม่ไปแล้ว กรุณาเช็กกล่องจดหมาย (รวมถึง Spam) และเปิดลิงก์ในเบราว์เซอร์นี้`,
+  };
+}
+
+/** Sets a new password for the user signed in through the reset link. */
+export async function updatePassword(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const password = String(formData.get("password") ?? "");
+  const confirm = String(formData.get("confirm") ?? "");
+  if (password.length < 8) return { error: "รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร" };
+  if (password !== confirm) return { error: "รหัสผ่านทั้งสองช่องไม่ตรงกัน" };
+
+  const supabase = await createClient();
+  const { data: claims } = await supabase.auth.getClaims();
+  if (!claims?.claims) return { error: "ลิงก์หมดอายุแล้ว กรุณาขอลิงก์ตั้งรหัสผ่านใหม่อีกครั้ง" };
+
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) {
+    if (error.code === "same_password") return { error: "รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสเดิม" };
+    if (error.code === "weak_password") return { error: "รหัสผ่านง่ายเกินไป ลองใช้รหัสที่ยาวขึ้นหรือผสมตัวเลข/สัญลักษณ์" };
+    return { error: "ตั้งรหัสผ่านไม่สำเร็จ: " + error.message };
+  }
+  redirect("/"); // the proxy forwards each role to its own home
 }

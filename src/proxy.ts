@@ -5,7 +5,7 @@ import { SUPABASE_KEY, SUPABASE_URL } from "@/lib/supabase/env";
 import type { UserRole } from "@/lib/types";
 
 /** The only pages reachable without signing in. Everything else requires a session. */
-const PUBLIC = ["/login", "/signup", "/auth/callback"];
+const PUBLIC = ["/login", "/signup", "/forgot-password", "/auth/callback", "/auth/reset"];
 /** Pages that send signed-in users to their role's home instead. */
 const ROLE_ROUTED: Record<string, UserRole[]> = {
   "/": ["poster", "admin"], // students use the home page

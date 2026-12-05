@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const migration = fs.readFileSync(`${root}/supabase/migrations/20261205000000_init.sql`, "utf8");
+const migrationDir = `${root}/supabase/migrations`;
+const migrations = fs.readdirSync(migrationDir).filter((f) => f.endsWith(".sql")).sort()
+  .map((f) => fs.readFileSync(`${migrationDir}/${f}`, "utf8"));
 const seed = fs.readFileSync(`${root}/supabase/seed.sql`, "utf8");
 
 const db = new PGlite({ extensions: { pgcrypto } });
@@ -32,7 +34,7 @@ await db.exec(`
   alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
   alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
 `);
-await db.exec(migration);
+for (const m of migrations) await db.exec(m);
 await db.exec(seed);
 
 const U = {
@@ -96,6 +98,20 @@ await expectOk("self-chosen 'admin' role downgraded to student",
   (r) => r.rows[0].role === "student" || r.rows[0].role);
 
 await as("db", `insert into auth.users (id, email, raw_user_meta_data) values ('${U.mint}', 'mint@student.mahidol.ac.th', '{"full_name":"Mint"}')`);
+
+console.log("Per-address exceptions (allowed_emails)");
+await as("db", "insert into allowed_emails (email, role) values ('owner.test@gmail.com', 'admin'), ('guest.test@gmail.com', 'student')");
+await expectOk("listed gmail can sign up and gets its listed admin role",
+  async () => { await newUser("Owner.Test@gmail.com", { full_name: "Owner", role: "poster" }); return as("db", "select role from profiles where email ilike 'owner.test@gmail.com'"); },
+  (r) => r.rows[0]?.role === "admin" || JSON.stringify(r.rows));
+await expectOk("listed student-role gmail gets student even if it asks for poster",
+  async () => { await newUser("guest.test@gmail.com", { role: "poster" }); return as("db", "select role from profiles where email = 'guest.test@gmail.com'"); },
+  (r) => r.rows[0]?.role === "student" || JSON.stringify(r.rows));
+await expectErr("other gmail addresses are still rejected", () => newUser("someone.else@gmail.com", {}), /มหิดล/);
+await expectOk("allowed_emails returns nothing to logged-in users", async () => {
+  try { return await as("krit", "select * from allowed_emails"); } catch { return { rows: [] }; }
+}, (r) => n(r) === 0 || n(r));
+await expectErr("logged-in users cannot add themselves to allowed_emails", () => as("krit", "insert into allowed_emails (email, role) values ('x@gmail.com','admin')"), /row-level|permission/);
 
 console.log("Visibility (RLS)");
 await expectOk("staff sees ONLY their own jobs (not club's open jobs)", () => as("staff", "select poster_id from jobs"),

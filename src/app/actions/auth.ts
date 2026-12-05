@@ -5,7 +5,6 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "@/lib/types";
 
-const ALLOWED_DOMAINS = ["student.mahidol.ac.th", "student.mahidol.edu", "mahidol.ac.th", "mahidol.edu"];
 
 function safeNext(next: FormDataEntryValue | null) {
   const n = typeof next === "string" ? next : "";
@@ -38,10 +37,8 @@ export async function signUp(_prev: ActionState, formData: FormData): Promise<Ac
   const role = formData.get("role") === "poster" ? "poster" : "student";
 
   if (!fullName) return { error: "กรอกชื่อ-นามสกุล" };
-  const domain = email.split("@")[1] ?? "";
-  if (!ALLOWED_DOMAINS.includes(domain)) {
-    return { error: "ต้องใช้อีเมลมหิดล (@student.mahidol.ac.th หรือ @mahidol.ac.th)" };
-  }
+  // Which e-mails may sign up is decided by the database (allowed domains +
+  // per-address exceptions in public.allowed_emails); see handle_new_user().
   if (password.length < 8) return { error: "รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร" };
 
   const h = await headers();
@@ -58,6 +55,8 @@ export async function signUp(_prev: ActionState, formData: FormData): Promise<Ac
   });
   if (error) {
     if (error.code === "user_already_exists") return { error: "อีเมลนี้สมัครไว้แล้ว" };
+    if (error.message.includes("มหาวิทยาลัยมหิดล"))
+      return { error: "ต้องใช้อีเมลมหิดล (@student.mahidol.ac.th หรือ @mahidol.ac.th)" };
     return { error: "สมัครไม่สำเร็จ: " + error.message };
   }
   if (!data.session) {
